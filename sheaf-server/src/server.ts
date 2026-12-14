@@ -34,6 +34,11 @@ export interface BuildServerOptions {
    * here. See `tools/readme.ts`.
    */
   standalone?: boolean;
+  /**
+   * Absolute shell command the ReadMe tells the agent to run to follow this
+   * daemon's events. Built by `sheaf serve`; see `tools/readme.ts`.
+   */
+  eventsCommand?: string;
 }
 
 /**
@@ -48,7 +53,7 @@ export function buildServer(
   backend: Backend,
   opts: BuildServerOptions = {},
 ): McpServer {
-  const { docScope, publicUrl, standalone } = opts;
+  const { docScope, publicUrl, standalone, eventsCommand } = opts;
   const server = new McpServer(
     {
       name: "sheaf",
@@ -61,7 +66,7 @@ export function buildServer(
     },
   );
 
-  registerReadMe(server, { publicUrl, standalone });
+  registerReadMe(server, { publicUrl, standalone, eventsCommand });
   registerRead(server, backend);
   registerWrite(server, backend);
   registerEdit(server, backend);

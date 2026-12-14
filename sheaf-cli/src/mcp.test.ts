@@ -26,7 +26,7 @@ import {
 } from "sheaf-server/daemon";
 
 import { daemonsDir } from "./config";
-import { startServer, type ServeHandle } from "./serve";
+import { eventsFollowCommand, startServer, type ServeHandle } from "./serve";
 
 /**
  * Exercise the `sheaf mcp` bridge end to end by driving the *built* binary as a
@@ -320,8 +320,9 @@ describe("sheaf mcp bridge → live daemon", () => {
       })) as { content: { type: string; text: string }[] };
       const text = res.content.map((c) => c.text).join("\n");
       expect(text).toContain("Sheaf MCP");
-      // Daemon-mode ReadMe leads with the CLI tail.
-      expect(text).toContain("sheaf events follow --role agent");
+      // Daemon-mode ReadMe leads with the CLI tail, as an absolute invocation
+      // pinned to this daemon's vault (works with no PATH, from any cwd).
+      expect(text).toContain(JSON.stringify(eventsFollowCommand(vault)));
     } finally {
       await client.close();
       await transport.close();

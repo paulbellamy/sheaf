@@ -30,7 +30,19 @@ const DEFAULT_PUBLIC_URL = "http://localhost:31415";
 export interface ReadMeOptions {
   publicUrl?: string;
   standalone?: boolean;
+  /**
+   * The full shell command that tails this daemon's events as the agent, e.g.
+   * `'/usr/bin/node' '/opt/sheaf/bin/sheaf.js' events follow --role agent
+   * --vault '/home/u/notes'`. `sheaf serve` builds it from its own absolute
+   * node + entry paths and its vault, for the same reason `mcp install` writes
+   * an absolute invocation: a GUI host has no PATH, and the agent's cwd need not
+   * be the vault. Omitted → {@link DEFAULT_EVENTS_COMMAND}.
+   */
+  eventsCommand?: string;
 }
+
+/** Bare PATH/cwd-resolved form, used only when no absolute command is known. */
+const DEFAULT_EVENTS_COMMAND = "sheaf events follow --role agent";
 
 export function registerReadMe(server: McpServer, opts: ReadMeOptions = {}): void {
   const text = renderReadMe(opts);
@@ -56,11 +68,15 @@ export function registerReadMe(server: McpServer, opts: ReadMeOptions = {}): voi
  * without standing up a transport.
  */
 export function renderReadMe(opts: ReadMeOptions = {}): string {
+  // Function replacers: a `$` in a path must not be read as a replace pattern.
   const section = opts.standalone
     ? STANDALONE_SUBSCRIBE
     : DAEMON_SUBSCRIBE.replace(
         "__SHEAF_PUBLIC_URL__",
-        opts.publicUrl ?? DEFAULT_PUBLIC_URL,
+        () => opts.publicUrl ?? DEFAULT_PUBLIC_URL,
+      ).replace("__SHEAF_EVENTS_COMMAND__", () =>
+        // JSON.stringify gives a valid JS string literal for any path.
+        JSON.stringify(opts.eventsCommand ?? DEFAULT_EVENTS_COMMAND),
       );
   return README_TEMPLATE.replace("__SHEAF_SUBSCRIBE_SECTION__", section);
 }
@@ -68,13 +84,15 @@ export function renderReadMe(opts: ReadMeOptions = {}): string {
 /** The daemon-mode "Subscribe to events" section (interpolates `__SHEAF_PUBLIC_URL__`). */
 const DAEMON_SUBSCRIBE = `## Subscribe to events
 
-Run this once with the \`Monitor\` tool. It tails the live event stream and
+Run this once with the \`Monitor\` tool, with the command exactly as written
+(it already names this server's vault and the full path to the CLI, so it works
+from any directory). It tails the live event stream and
 prints one JSON event per line **the moment it arrives** — \`Monitor\` wakes you
 on each line, so you react to a comment as soon as it's posted:
 
 \`\`\`
 Monitor({
-  command: 'sheaf events follow --role agent',
+  command: __SHEAF_EVENTS_COMMAND__,
   description: "sheaf events",
   persistent: true,
 })
@@ -83,8 +101,8 @@ Monitor({
 \`sheaf events follow\` speaks to the same daemon this MCP server runs in. It
 emits **one BackendEvent JSON object per line** (the keep-alive pings are
 dropped for you) and reconnects across daemon restarts on its own, so nothing
-here needs a retry loop. The \`--role agent\` flag is what makes the user's
-plugin show "agent connected" in its status bar — keep it.
+here needs a retry loop. The \`--role agent\` flag marks this stream as the
+agent's, which is what reports "agent connected" to the user — keep it.
 
 Don't add a debounce/quiet-window buffer around it (\`read -t N\` accumulating
 into a batch): the events are discrete user actions, not keystroke spam, so
@@ -93,8 +111,8 @@ event, a user who keeps working starves the buffer and you never wake at all.
 \`Monitor\` already groups lines that land within the same instant into one
 notification, so a burst stays a single wake-up without any buffering.
 
-**Fallback (no \`sheaf\` CLI on PATH).** If you connected straight to the daemon
-over HTTP and can't run the CLI, tail the SSE stream with curl against the
+**Fallback (can't run the command above).** If you connected straight to the
+daemon over HTTP from somewhere that can't run the CLI, tail the SSE stream with curl against the
 **same host:port you reached this MCP server on** instead:
 
 \`\`\`
@@ -107,8 +125,10 @@ Monitor({
 
 \`sed\` keeps only the \`data:\` lines — dropping the keep-alive \`: ping\`
 comments — and strips the prefix, leaving one JSON event per line, exactly like
-\`sheaf events follow\`. On disconnect (e.g. the server restarts) the loop
-reconnects (\`sleep 1\`). Keep \`role=agent\` here too.
+\`sheaf events follow\`. The loop retries a dropped connection (\`sleep 1\`),
+but only at this address: a restarted daemon listens on a **new** port. If the
+curl keeps failing, call \`ReadMe\` again for the current address and restart
+the Monitor with it. Keep \`role=agent\` here too.
 
 A single wake-up may still carry **one or more** event lines (several can land
 in the same instant — e.g. a panel review posting several threads at once).
@@ -169,7 +189,7 @@ mark the thread resolved. The user sees your edits land in their editor live.
       steps b–d.
    b. **Acknowledge immediately**: \`ReplyThread(thread_id, "on it")\` (or a
       short paraphrase of what you're about to do). This is the signal the
-      plugin shows as "agent working" — without it the user has no feedback
+      user's UI shows as "agent working" — without it the user has no feedback
       between posting the comment and seeing the edit land.
    c. Decide: **present options for the user to choose, or commit a single
       edit?** The test is whether the user should make a choice: if the brief
@@ -179,7 +199,7 @@ mark the thread resolved. The user sees your edits land in their editor live.
         approaches — via a **single \`AttachDraftPayload\` call**. Put every
         option into the \`draft_options\` array on that one call — do **not**
         send each option as a separate ReplyThread message, and do **not**
-        make multiple AttachDraftPayload calls. The plugin renders one card
+        make multiple AttachDraftPayload calls. The UI renders one card
         per option from the latest message's \`draft_options\`. Extra messages
         just add narration without producing extra cards. Each leaf needs a
         short \`name\` like \`"punchier"\`, \`"leads with the cost"\`,
@@ -284,7 +304,7 @@ latest message author before acting:
   a virtual review comment parked for the human, not another agent's WIP. Skip
   it; act only if the *user* replies (see **Panel review**).
 
-The plugin uses the same "any non-user message on an open thread" signal to
+The user's UI uses the same "any non-user message on an open thread" signal to
 show "agent working", so this convention also keeps the UI honest.
 
 __SHEAF_SUBSCRIBE_SECTION__

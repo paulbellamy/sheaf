@@ -26,7 +26,12 @@ import { REGISTRY, type RunContext } from "./commands";
 import { daemonsDir } from "./config";
 import { daemonStatusCommand } from "./daemon-cmd";
 import { Output, type Io } from "./io";
-import { serveCommand, startServer, type ServeHandle } from "./serve";
+import {
+  eventsFollowCommand,
+  serveCommand,
+  startServer,
+  type ServeHandle,
+} from "./serve";
 
 /** Sleep helper for the idle/lifecycle timing assertions. */
 const delay = (ms: number): Promise<void> =>
@@ -266,6 +271,32 @@ describe("lock protocol: reclaim, leak-safety, races", () => {
     ).rejects.toMatchObject({ name: "DaemonAlreadyRunningError" });
   });
 
+  it("does NOT steal the lock from a live pid whose health probe fails", async () => {
+    const { env, vault } = scratch();
+    mkdirSync(daemonsDir(env), { recursive: true, mode: 0o700 });
+    // A record + lock owned by a live pid (this process) that never answers
+    // /api/health: a busy or hung daemon, not a dead one.
+    writeFileSync(lockFile(vault, env), `${process.pid}\n`);
+    writeFileSync(
+      daemonFile(vault, env),
+      JSON.stringify({
+        pid: process.pid,
+        host: "127.0.0.1",
+        port: 1,
+        vault,
+        startedAt: 1,
+        version: "busy",
+      }),
+    );
+
+    await expect(
+      startServer({ vault, version: "test", env }),
+    ).rejects.toMatchObject({ name: "LockWedgedError" });
+    // The live holder's lock and record are untouched.
+    expect(existsSync(lockFile(vault, env))).toBe(true);
+    expect(readDaemon(vault, env)?.version).toBe("busy");
+  });
+
   it("releases the lock (and writes no record) when boot throws after acquiring", async () => {
     const { env, vault } = scratch();
     // logFile's parent is a *file* (note.md), so mkdirSync throws ENOTDIR after
@@ -455,4 +486,19 @@ describe("daemon status/stop via the built binary (spawned)", () => {
       if (child.exitCode === null) child.kill("SIGKILL");
     }
   }, 30_000);
+});
+
+describe("eventsFollowCommand", () => {
+  it("pins absolute node + entry paths and the vault, shell-quoted", () => {
+    const cmd = eventsFollowCommand("/home/u/it's notes");
+    expect(cmd.startsWith(`'${process.execPath}' '`)).toBe(true);
+    expect(cmd).toContain(" events follow --role agent --vault ");
+    expect(cmd.endsWith(`'/home/u/it'\\''s notes'`)).toBe(true);
+    // Round-trips through a real shell as one argument per word.
+    const words = execFileSync("sh", ["-c", `printf '%s\\n' ${cmd}`], {
+      encoding: "utf8",
+    }).trimEnd().split("\n");
+    expect(words.slice(-1)).toEqual(["/home/u/it's notes"]);
+    expect(words.slice(2, 7)).toEqual(["events", "follow", "--role", "agent", "--vault"]);
+  });
 });

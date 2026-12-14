@@ -617,7 +617,7 @@ export class StubBackend implements Backend {
               (i = current.md.indexOf(oldString, i + oldString.length)) !== -1
             )
               n++;
-            throw err.editAmbiguous(p, n + 1);
+            throw err.editAmbiguous(p, n);
           }
           next =
             current.md.slice(0, first) +

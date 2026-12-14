@@ -53,6 +53,7 @@ import {
 } from "sheaf-server/daemon";
 
 import type { RunContext } from "./commands";
+import { sheafBinPath } from "./mcp";
 import { ensureSheafHome, loadConfig, logsDir } from "./config";
 import { EXIT, usageError, type ExitCode } from "./io";
 import { VERSION } from "./version";
@@ -66,6 +67,12 @@ const DEFAULT_IDLE_MS = 30 * 60 * 1000;
  * reclaimed. Older than this (with a dead pid) it is a crash leftover.
  */
 const STALE_LOCK_MS = 10_000;
+
+/**
+ * Second, longer health probe for a daemon whose pid is alive but which missed
+ * the default 1s probe (e.g. it is busy). Only after this do we give up on it.
+ */
+const BUSY_HEALTH_MS = 5_000;
 
 /** A started daemon: its bound address and a way to stop it. */
 export interface ServeHandle {
@@ -177,9 +184,24 @@ async function claimLock(
       return { ok: false, kind: "running", existing };
     }
 
-    // Not alive. Decide whether the held lock is reclaimable.
+    // Not answering. Decide whether the held lock is reclaimable.
     let reclaimable: boolean;
     if (existing) {
+      // A missed 1s health probe alone does not prove the daemon is dead: a
+      // busy one can be slow to answer, and stealing its lock would put two
+      // backends on one vault. While its pid lives, never reclaim.
+      if (isPidAlive(existing.pid)) {
+        if (await isDaemonAlive(vault, env, BUSY_HEALTH_MS)) {
+          return { ok: false, kind: "running", existing };
+        }
+        return { ok: false, kind: "wedged", existing };
+      }
+      // The record is dead, but the lock may belong to a successor that is
+      // still booting (it has not overwritten the record yet).
+      const lk = readLock(vault, env);
+      if (lk?.pid != null && lk.pid !== existing.pid && isPidAlive(lk.pid)) {
+        return { ok: false, kind: "starting", existing: null };
+      }
       reclaimable = true; // a dead daemon left its record behind
     } else {
       const lk = readLock(vault, env);
@@ -231,6 +253,26 @@ async function claimLock(
   const pidAlive = lk?.pid != null && isPidAlive(lk.pid);
   if (fresh || pidAlive) return { ok: false, kind: "starting", existing: null };
   return { ok: false, kind: "wedged", existing: null };
+}
+
+/** POSIX single-quote a shell word. */
+function shellQuote(word: string): string {
+  return `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The absolute `sheaf events follow` invocation the MCP ReadMe hands the
+ * agent. Pins this node binary, this entry file and this vault, for the same
+ * reason `sheaf mcp install` writes an absolute invocation: a GUI host has no
+ * PATH, and the agent's cwd need not be the vault.
+ */
+export function eventsFollowCommand(vault: string): string {
+  return [
+    shellQuote(process.execPath),
+    shellQuote(sheafBinPath()),
+    "events follow --role agent --vault",
+    shellQuote(vault),
+  ].join(" ");
 }
 
 /**
@@ -314,7 +356,21 @@ export async function startServer(
   let sigCount = 0;
   const onSignal = (sig: NodeJS.Signals): void => {
     sigCount += 1;
-    if (sigCount >= 2) process.exit(130);
+    if (sigCount >= 2) {
+      // Stop waiting on the drain, but still drop the record and the lock
+      // (both synchronous) so a forced exit never wedges the vault.
+      try {
+        disposer?.();
+      } catch {
+        /* best effort */
+      }
+      try {
+        lock?.release();
+      } catch {
+        /* best effort */
+      }
+      process.exit(130);
+    }
     void close(`signal ${sig}`);
   };
   const addSignals = (): void => {
@@ -376,6 +432,7 @@ export async function startServer(
       health: { vault, startedAt, version: opts.version },
       forceCloseConnections: true,
       publicUrl: () => boundUrl,
+      eventsCommand: eventsFollowCommand(vault),
     });
 
     // --- Idle-exit accounting. A live SSE stream keeps the daemon up; else it

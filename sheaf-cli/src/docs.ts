@@ -16,7 +16,7 @@ import { EXIT, type ExitCode } from "./io";
 interface DocEntry {
   path: string;
   title?: string;
-  folder?: string;
+  workspace?: string;
   updated_at?: number;
 }
 

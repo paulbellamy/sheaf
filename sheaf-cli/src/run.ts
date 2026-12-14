@@ -77,7 +77,12 @@ export async function run(argv: string[], io: Io = processIo()): Promise<number>
   let out = new Output(io, "text");
   try {
     const pre = preParse(argv);
-    out = new Output(io, pre.format);
+    // Bare `sheaf mcp` owns stdout as its JSON-RPC wire, so its errors are
+    // always stderr text whatever `--format` says, including errors raised
+    // here before its handler runs (vault resolution, flag parsing).
+    const mcpWire =
+      pre.positionals[0] === "mcp" && pre.positionals[1] !== "install";
+    out = new Output(io, mcpWire ? "text" : pre.format);
 
     // `--help` is forgiving and takes precedence: show help for whatever
     // command path resolves (root help when none/unknown), always exit 0.
@@ -108,7 +113,7 @@ export async function run(argv: string[], io: Io = processIo()): Promise<number>
     // globals (and `--format` validation).
     const parsed = parseCommand(argv, located.spec.options);
     const globals = globalsFromValues(parsed.values);
-    out = new Output(io, globals.format);
+    out = new Output(io, mcpWire ? "text" : globals.format);
 
     // Command-specific positionals sit after the consumed command path.
     const commandArgs = parsed.positionals.slice(located.path.length);

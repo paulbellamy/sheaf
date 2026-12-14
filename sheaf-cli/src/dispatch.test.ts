@@ -252,3 +252,25 @@ describe("usage errors (exit 2)", () => {
     });
   });
 });
+
+describe("`sheaf mcp` keeps stdout clean", () => {
+  it("pre-handler errors go to stderr as text even with --format json", async () => {
+    const { io, stdout, stderr } = makeIo();
+    const code = await run(
+      ["mcp", "--format", "json", "--vault", "/nonexistent/vault-xyz"],
+      io,
+    );
+    expect(code).not.toBe(0);
+    expect(stdout()).toBe("");
+    expect(stderr()).toContain("/nonexistent/vault-xyz");
+  });
+
+  it("`mcp install` still honors --format json", async () => {
+    const { io, stdout } = makeIo();
+    await run(
+      ["mcp", "install", "--format", "json", "--vault", "/nonexistent/vault-xyz"],
+      io,
+    );
+    expect(() => JSON.parse(stdout())).not.toThrow();
+  });
+});

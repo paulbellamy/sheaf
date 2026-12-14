@@ -112,6 +112,11 @@ export function buildSheafApp(
      * returns `undefined` early is harmless.
      */
     publicUrl?: string | (() => string | undefined);
+    /**
+     * Passed through to `buildServer`: the absolute shell command the MCP
+     * ReadMe gives the agent for `sheaf events follow`. See `tools/readme.ts`.
+     */
+    eventsCommand?: string;
   } = {},
 ): FastifyInstance {
   const app = Fastify({
@@ -360,6 +365,7 @@ export function buildSheafApp(
       const server = buildServer(backend, {
         docScope,
         publicUrl,
+        eventsCommand: opts.eventsCommand,
       });
       await server.connect(transport);
       reply.raw.on("close", () => {

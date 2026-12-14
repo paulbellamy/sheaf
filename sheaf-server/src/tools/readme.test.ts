@@ -36,4 +36,21 @@ describe("renderReadMe", () => {
     // The rest of the guide is intact.
     expect(text).toContain("## Tools you'll use");
   });
+
+  it("uses the daemon's absolute events command, quoted as a JS string", () => {
+    const cmd = "'/usr/bin/node' '/opt/sheaf/bin/sheaf.js' events follow --role agent --vault '/home/u/my \"notes\" $x'";
+    const text = renderReadMe({ publicUrl: "http://127.0.0.1:4242", eventsCommand: cmd });
+    expect(text).toContain(`command: ${JSON.stringify(cmd)},`);
+    expect(text).not.toContain("__SHEAF_EVENTS_COMMAND__");
+  });
+
+  it("does not claim the curl loop survives a daemon restart", () => {
+    const text = renderReadMe({ publicUrl: "http://127.0.0.1:4242" });
+    expect(text).toContain("a restarted daemon listens on a **new** port");
+    expect(text).toContain("call `ReadMe` again");
+  });
+
+  it("no longer refers to the removed plugin", () => {
+    expect(renderReadMe().toLowerCase()).not.toContain("plugin");
+  });
 });
